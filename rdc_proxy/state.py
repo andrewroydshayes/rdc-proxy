@@ -44,6 +44,7 @@ class GeneratorState:
         self._events = deque(maxlen=50)
         self._side_channels = {}
         self._update_listeners = []
+        self._utility_power = None
 
     def add_update_listener(self, fn):
         with self.lock:
@@ -54,30 +55,62 @@ class GeneratorState:
             self.cloud_reachable_ip = ip_or_none
             self.cloud_last_checked_ts = time.time()
 
+    def _update_utility_power(self, voltage):
+        """Update latched utility-power state using 200V/160V hysteresis."""
+        if voltage is None:
+            return bool(self._utility_power)
+        v = float(voltage)
+        on_v = CFG.get("utility_power_on_v", 200.0)
+        off_v = CFG.get("utility_power_off_v", 160.0)
+        if self._utility_power is None:
+            self._utility_power = v >= (on_v + off_v) / 2.0
+        elif self._utility_power:
+            if v < off_v:
+                self._utility_power = False
+        else:
+            if v >= on_v:
+                self._utility_power = True
+        return self._utility_power
+
+    def _has_utility_power(self):
+        if self._utility_power is not None:
+            return self._utility_power
+        if "utilityVoltageV" not in self.values:
+            return False
+        util_v = self.values.get("utilityVoltageV", 0) or 0
+        on_v = CFG.get("utility_power_on_v", 200.0)
+        off_v = CFG.get("utility_power_off_v", 160.0)
+        return float(util_v) >= (on_v + off_v) / 2.0
+
+    def has_utility_power(self):
+        with self.lock:
+            return self._has_utility_power()
+
     def update(self, name, value):
         with self.lock:
-            old = self.values.get(name)
+            prev_util_power = self._utility_power
             prev_engine_mode = self._display_mode()
             now = time.time()
             self.values[name] = value
             self.value_timestamps[name] = now
             self.last_update = now
 
-            if name == "utilityVoltageV" and value < 10 and old and old > 100:
-                self.gen_started_at = datetime.now()
-                self._events.appendleft({
-                    "ts": datetime.now().strftime("%H:%M:%S"),
-                    "msg": "Utility power lost — generator engaging",
-                })
-
-            if name == "utilityVoltageV" and value > 100 and old is not None and old < 10:
-                if self.gen_started_at:
-                    dur = datetime.now() - self.gen_started_at
+            if name == "utilityVoltageV":
+                new_util_power = self._update_utility_power(value)
+                if prev_util_power is True and not new_util_power:
+                    self.gen_started_at = datetime.now()
                     self._events.appendleft({
                         "ts": datetime.now().strftime("%H:%M:%S"),
-                        "msg": f"Utility restored (generator ran {dur})",
+                        "msg": "Utility power lost — generator engaging",
                     })
-                self.gen_started_at = None
+                elif prev_util_power is False and new_util_power:
+                    if self.gen_started_at:
+                        dur = datetime.now() - self.gen_started_at
+                        self._events.appendleft({
+                            "ts": datetime.now().strftime("%H:%M:%S"),
+                            "msg": f"Utility restored (generator ran {dur})",
+                        })
+                    self.gen_started_at = None
 
             new_engine_mode = self._display_mode()
             if new_engine_mode != prev_engine_mode and "exercise" in (prev_engine_mode, new_engine_mode):
@@ -111,12 +144,16 @@ class GeneratorState:
             rpm = self.values.get("engineSpeedRpm", 0) or 0
         else:
             rpm = 0
-        util_v = self.values.get("utilityVoltageV", 0) or 0
-        if rpm > 100 and util_v < 10:
+        if rpm <= 100:
+            return "standby"
+        load_ts = self.value_timestamps.get("generatorLoadW")
+        if load_ts and (time.time() - load_ts <= 15):
+            load_w = self.values.get("generatorLoadW", 0) or 0
+        else:
+            load_w = 0
+        if (not self._has_utility_power()) or (load_w > CFG.get("running_load_threshold_w", 200.0)):
             return "running"
-        if rpm > 100:
-            return "exercise"
-        return "standby"
+        return "exercise"
 
     def get_display_mode(self):
         with self.lock:

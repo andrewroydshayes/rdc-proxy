@@ -93,6 +93,9 @@ DEFAULT_CONFIG = {
     "internet_check_interval_s": 30,
     "internet_stable_before_proxy_s": 300,
     "oil_check_runtime_hours": 24,
+    "utility_power_on_v": 200.0,
+    "utility_power_off_v": 160.0,
+    "running_load_threshold_w": 200.0,
     "stale_seconds": 45,
     "stale_thresholds": STALE_THRESHOLDS_DEFAULTS,
     "visibility": VISIBILITY_DEFAULTS,
@@ -110,6 +113,8 @@ DEFAULT_CONFIG = {
         "device_name": "Generator",
         "retain": True,
         "qos": 0,
+        "min_publish_interval_s": 30,
+        "running_publish_interval_s": 5,
     },
     "gauges": {
         "battery_v": {"min": 10.0, "max": 16.0, "green": [12.0, 14.0], "yellow": [11.5, 14.5], "unit": "V", "label": "Battery Voltage"},

@@ -226,3 +226,53 @@ def test_first_update_publishes_online_if_connect_callback_did_not():
         if item == ("rdc_proxy/status", "online", 0, True)
     ]
     assert len(online_publishes) == 1
+
+
+def test_standby_throttling_dedupes_and_allows_significant_delta(fresh_state):
+    fake = FakeMqttClient()
+    publisher = MqttPublisher(
+        _cfg(device_id="standby-generator", min_publish_interval_s=30, running_publish_interval_s=5),
+        lambda: fake,
+    )
+    publisher.state = fresh_state
+    fresh_state.update("utilityVoltageV", 240.0)
+    fresh_state.update("engineSpeedRpm", 0)
+
+    # First publish at t=100
+    publisher.publish_update("utilityVoltageV", 240.0, 100.0)
+    # Identical value at t=105 → deduped
+    publisher.publish_update("utilityVoltageV", 240.0, 105.0)
+    # Tiny jitter (< 2.0V delta) within 30s at t=110 → throttled
+    publisher.publish_update("utilityVoltageV", 240.5, 110.0)
+    # Significant jump (>= 2.0V delta) within 30s at t=115 → bypassed throttle
+    publisher.publish_update("utilityVoltageV", 237.0, 115.0)
+    # Small change after 30s at t=146 → published
+    publisher.publish_update("utilityVoltageV", 237.2, 146.0)
+
+    volt_publishes = [
+        item[1] for item in fake.published
+        if item[0] == "rdc_proxy/utilityVoltageV"
+    ]
+    assert volt_publishes == ["240.0", "237.0", "237.2"]
+
+
+def test_derived_states_are_deduped_across_repeated_updates(fresh_state):
+    fake = FakeMqttClient()
+    publisher = MqttPublisher(
+        _cfg(device_id="standby-generator", min_publish_interval_s=30, running_publish_interval_s=5),
+        lambda: fake,
+    )
+    publisher.start(fresh_state)
+
+    fresh_state.update("utilityVoltageV", 240.0)
+    fresh_state.update("utilityVoltageV", 50.0)   # real outage (<160V) -> OFF
+    fresh_state.update("utilityVoltageV", 47.0)   # phantom drift -> stays OFF
+    fresh_state.update("utilityVoltageV", 52.9)   # phantom drift -> stays OFF
+    publisher._publish_derived_states()
+    publisher._publish_derived_states()
+
+    util_power_publishes = [
+        item[1] for item in fake.published
+        if item[0] == "rdc_proxy/utility_power"
+    ]
+    assert util_power_publishes == ["OFF", "ON", "OFF"]

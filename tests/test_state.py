@@ -248,3 +248,40 @@ def test_generator_load_fields_visible_in_running(fresh_state, isolated_cfg):
     assert snap["values"]["generatorCurrentA"] == 35.4
     assert snap["visibility"].get("generatorLoadW", True) is not False
 
+
+def test_utility_power_hysteresis_ignores_phantom_voltage(fresh_state, isolated_cfg):
+    # Normal utility → phantom induced ~50V during outage → running, no flapping
+    fresh_state.update("utilityVoltageV", 240.0)
+    fresh_state.update("engineSpeedRpm", 3600)
+    assert fresh_state.has_utility_power() is True
+    assert fresh_state.get_display_mode() == "exercise"
+
+    # Drops to 52.9V (below 160V off threshold): real outage, NOT exercise
+    fresh_state.update("utilityVoltageV", 52.9)
+    assert fresh_state.has_utility_power() is False
+    assert fresh_state.get_display_mode() == "running"
+
+    # Fluctuates inside deadband (46.7V -> 175V -> 199V): stays OFF until >=200V
+    fresh_state.update("utilityVoltageV", 46.7)
+    fresh_state.update("utilityVoltageV", 175.0)
+    fresh_state.update("utilityVoltageV", 199.0)
+    assert fresh_state.has_utility_power() is False
+    assert fresh_state.get_display_mode() == "running"
+
+    # Recovers to 205V (>=200V on threshold): flips back ON, stays ON down to 160V
+    fresh_state.update("utilityVoltageV", 205.0)
+    assert fresh_state.has_utility_power() is True
+    fresh_state.update("utilityVoltageV", 165.0)
+    assert fresh_state.has_utility_power() is True
+
+    events = [e["msg"] for e in fresh_state.snapshot()["events"]]
+    assert sum("Utility power lost" in m for m in events) == 1
+    assert sum("Utility restored" in m for m in events) == 1
+
+
+def test_carrying_load_forces_running_even_with_utility_voltage(fresh_state, isolated_cfg):
+    fresh_state.update("utilityVoltageV", 240.0)
+    fresh_state.update("engineSpeedRpm", 3600)
+    fresh_state.update("generatorLoadW", 1200.0)
+    assert fresh_state.get_display_mode() == "running"
+
