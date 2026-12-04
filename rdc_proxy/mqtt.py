@@ -12,6 +12,7 @@ from rdc_proxy.wire import PARAM_MAP
 FIELD_UNITS = {name: units for name, _transform, units in PARAM_MAP.values()}
 HA_UNITS = {
     "C": "\u00b0C",
+    "VAR": "var",
 }
 
 FIELD_META = {
