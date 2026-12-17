@@ -2,7 +2,7 @@
 
 import struct
 
-from rdc_proxy.wire import PARAM_MAP, decode_value, parse_tlv_records
+from rdc_proxy.wire import PARAM_MAP, TlvStreamDecoder, decode_value, parse_tlv_records
 
 
 def _build_record(param_id, value_bytes):
@@ -109,5 +109,83 @@ def test_eight_byte_value_ok():
 
 def test_param_map_has_critical_ids():
     # If someone drops these from PARAM_MAP we want to know
-    for critical in (0x044C, 0x0453, 0x05F6, 0x09E6, 0x0536):
+    for critical in (0x044C, 0x0453, 0x05BF, 0x05F6, 0x0960, 0x0961, 0x09E6, 0x0536):
         assert critical in PARAM_MAP
+
+
+def test_decode_power_source_and_ats_and_genset_enums():
+    frame = _build_frame([
+        _build_record(0x0960, struct.pack("<i", 2)),   # Generator
+        _build_record(0x0961, struct.pack("<i", 2)),   # Generator
+        _build_record(0x05BF, struct.pack("<i", 4)),   # Running
+    ])
+    out = {name: val for _rid, name, val, _u in parse_tlv_records(frame)}
+    assert out == {
+        "powerSource": "Generator",
+        "atsSourcesAvailable": "Generator",
+        "gensetState": "Running",
+    }
+
+    frame_util = _build_frame([
+        _build_record(0x0960, struct.pack("<i", 1)),   # Utility
+        _build_record(0x0961, struct.pack("<i", 3)),   # Both
+        _build_record(0x05BF, struct.pack("<i", 15)),  # Standby
+    ])
+    out_util = {name: val for _rid, name, val, _u in parse_tlv_records(frame_util)}
+    assert out_util == {
+        "powerSource": "Utility",
+        "atsSourcesAvailable": "Both",
+        "gensetState": "Standby",
+    }
+
+    # Unknown enum values fall back to stringified integer
+    frame_unk = _build_frame([
+        _build_record(0x0960, struct.pack("<i", 99)),
+        _build_record(0x05BF, struct.pack("<i", 77)),
+    ])
+    out_unk = {name: val for _rid, name, val, _u in parse_tlv_records(frame_unk)}
+    assert out_unk == {"powerSource": "99", "gensetState": "77"}
+
+
+def test_stream_decoder_reassembles_fragmented_session_dump():
+    # Simulate the real RDC2 Step 5 dump (~3218B across 4 TCP segments: 1000+1000+1000+rem)
+    records = [_build_record(0xFFFF, struct.pack("<i", i)) for i in range(225)]
+    records.extend([
+        _build_record(0x0960, struct.pack("<i", 2)),
+        _build_record(0x0961, struct.pack("<i", 2)),
+        _build_record(0x05BF, struct.pack("<i", 4)),
+        _build_record(0x09E6, struct.pack("<i", 0)),
+    ])
+    frame = _build_frame(records)
+    assert len(frame) > 3000
+
+    decoder = TlvStreamDecoder()
+    # Feed in 1000-byte TCP segments just like the RDC2 stack emits
+    decoded = []
+    for off in range(0, len(frame), 1000):
+        decoded.extend(decoder.feed(frame[off : off + 1000]))
+
+    by_name = {name: val for _rid, name, val, _u in decoded}
+    assert by_name == {
+        "powerSource": "Generator",
+        "atsSourcesAvailable": "Generator",
+        "gensetState": "Running",
+        "utilityVoltageV": 0.0,
+    }
+
+
+def test_stream_decoder_handles_split_header_and_garbage_prefix():
+    f1 = _build_frame([_build_record(0x0960, struct.pack("<i", 1))])
+    f2 = _build_frame([_build_record(0x044C, struct.pack("<i", 3600))])
+    stream = b"\xAA\xBB\xCC" + f1 + f2
+
+    decoder = TlvStreamDecoder()
+    out = []
+    # Feed 5 bytes at a time to split headers and records
+    for off in range(0, len(stream), 5):
+        out.extend(decoder.feed(stream[off : off + 5]))
+
+    assert [(name, val) for _rid, name, val, _u in out] == [
+        ("powerSource", "Utility"),
+        ("engineSpeedRpm", 3600),
+    ]

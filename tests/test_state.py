@@ -215,3 +215,31 @@ def test_sticky_threshold_custom_field(fresh_state, isolated_cfg):
     fresh_state.update("customStickyField", "once")
     fresh_state.value_timestamps["customStickyField"] = time.time() - 99999
     assert fresh_state.snapshot()["values"]["customStickyField"] == "once"
+
+
+def test_display_mode_prefers_power_source_generator(fresh_state):
+    # Even if utilityVoltageV is stale/non-zero, ATS on Generator means running
+    fresh_state.update("utilityVoltageV", 253.5)
+    fresh_state.update("engineSpeedRpm", 3600)
+    fresh_state.update("powerSource", "Generator")
+    assert fresh_state.get_display_mode() == "running"
+
+
+def test_power_source_transitions_log_events(fresh_state):
+    fresh_state.update("powerSource", "Utility")
+    fresh_state.update("powerSource", "Generator")
+    assert fresh_state.gen_started_at is not None
+    fresh_state.update("powerSource", "Utility")
+    assert fresh_state.gen_started_at is None
+    msgs = [e["msg"] for e in fresh_state.snapshot()["events"]]
+    assert any("ATS transferred to generator" in m for m in msgs)
+    assert any("ATS transferred to utility" in m for m in msgs)
+
+
+def test_make_stream_ingestor_handles_fragmented_frames(fresh_state):
+    frame = _build_frame_for_rpm(3595)
+    ingest = fresh_state.make_stream_ingestor()
+    ingest(frame[:10])
+    assert "engineSpeedRpm" not in fresh_state.values
+    ingest(frame[10:])
+    assert fresh_state.values["engineSpeedRpm"] == 3595

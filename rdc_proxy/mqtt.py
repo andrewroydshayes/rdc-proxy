@@ -13,6 +13,7 @@ HA_UNITS = {
 }
 
 FIELD_META = {
+    "atsSourcesAvailable": {"icon": "mdi:transmission-tower"},
     "batteryVoltageV": {"device_class": "voltage", "state_class": "measurement"},
     "controllerTempC": {"device_class": "temperature", "state_class": "measurement"},
     "engineFrequencyHz": {"device_class": "frequency", "state_class": "measurement"},
@@ -23,8 +24,10 @@ FIELD_META = {
     "generatorVoltageV_2": {"device_class": "voltage", "state_class": "measurement"},
     "generatorVoltageV_3": {"device_class": "voltage", "state_class": "measurement"},
     "generatorVoltageV_4": {"device_class": "voltage", "state_class": "measurement"},
+    "gensetState": {"icon": "mdi:engine"},
     "lubeOilTempC": {"device_class": "temperature", "state_class": "measurement"},
     "maintHoursSinceLast": {"device_class": "duration", "state_class": "total_increasing"},
+    "powerSource": {"icon": "mdi:electric-switch"},
     "timestamp": {
         "device_class": "timestamp",
         "enabled_by_default": False,
@@ -57,6 +60,7 @@ def _friendly_name(field):
         .replace(" Temp C", " Temp")
         .replace(" Frequency Hz", " Frequency")
         .replace(" Rpm", " RPM")
+        .replace("Ats ", "ATS ")
     )
 
 

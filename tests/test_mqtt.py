@@ -226,3 +226,36 @@ def test_first_update_publishes_online_if_connect_callback_did_not():
         if item == ("rdc_proxy/status", "online", 0, True)
     ]
     assert len(online_publishes) == 1
+
+
+def test_power_source_and_ats_discovery_metadata():
+    fake = FakeMqttClient()
+    publisher = MqttPublisher(_cfg(device_id="standby-generator"), lambda: fake)
+
+    publisher.publish_update("powerSource", "Generator", 123.0)
+    publisher.publish_update("atsSourcesAvailable", "Generator", 124.0)
+    publisher.publish_update("gensetState", "Running", 125.0)
+
+    ps_disc = json.loads([
+        item[1] for item in fake.published
+        if item[0] == "homeassistant/sensor/standby_generator/powerSource/config"
+    ][-1])
+    assert ps_disc["name"] == "Power Source"
+    assert ps_disc["unique_id"] == "generator_standby_generator_power_source"
+    assert ps_disc["state_topic"] == "rdc_proxy/powerSource"
+    assert ps_disc["icon"] == "mdi:electric-switch"
+    assert ("rdc_proxy/powerSource", "Generator", 0, True) in fake.published
+
+    ats_disc = json.loads([
+        item[1] for item in fake.published
+        if item[0] == "homeassistant/sensor/standby_generator/atsSourcesAvailable/config"
+    ][-1])
+    assert ats_disc["name"] == "ATS Sources Available"
+    assert ("rdc_proxy/atsSourcesAvailable", "Generator", 0, True) in fake.published
+
+    gs_disc = json.loads([
+        item[1] for item in fake.published
+        if item[0] == "homeassistant/sensor/standby_generator/gensetState/config"
+    ][-1])
+    assert gs_disc["name"] == "Genset State"
+    assert ("rdc_proxy/gensetState", "Running", 0, True) in fake.published
