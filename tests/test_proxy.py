@@ -91,6 +91,42 @@ async def test_local_mode_replays_handshake(reset_handshake, monkeypatch):
     assert state_mod.STATE.proxy_mode == "local"
 
 
+class ChunkedReader:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    async def read(self, n):
+        if not self.chunks:
+            return b""
+        chunk = self.chunks.pop(0)
+        if len(chunk) > n:
+            self.chunks.insert(0, chunk[n:])
+            return chunk[:n]
+        return chunk
+
+
+@pytest.mark.asyncio
+async def test_local_mode_reassembles_fragmented_tlv_frames(reset_handshake, monkeypatch):
+    import struct
+
+    fresh = state_mod.GeneratorState()
+    fresh.internet_up = False
+    monkeypatch.setattr(proxy_mod, "STATE", fresh)
+
+    HANDSHAKE["cloud_greeting"] = b"G" * 576
+    HANDSHAKE["rdc_response"] = b"R" * 576
+    HANDSHAKE["config_msg"] = b"C" * 36
+
+    rec = struct.pack("<HHI", 0x0960, 0x00C0, 4) + struct.pack("<i", 2) + struct.pack("<H", 0)
+    frame = struct.pack("<IHHI", 12 + len(rec), 2, 1, 0) + rec
+
+    rdc_reader = ChunkedReader([b"R" * 576, frame[:10], frame[10:]])
+    rdc_writer = FakeWriter()
+
+    await proxy_mod.local_mode(rdc_reader, rdc_writer)
+    assert fresh.values.get("powerSource") == "Generator"
+
+
 @pytest.mark.asyncio
 async def test_check_internet_offline_returns_false(monkeypatch):
     """check_internet should return False when socket.create_connection fails."""

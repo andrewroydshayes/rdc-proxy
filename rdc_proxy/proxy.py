@@ -218,7 +218,7 @@ async def proxy_mode(rdc_reader, rdc_writer, cloud_ip, cloud_port=None):
         print("[proxy] handshake complete — forwarding data", flush=True)
 
         rdc_to_cloud = asyncio.create_task(
-            forward_and_tap(rdc_reader, cloud_writer, STATE.ingest_buffer, "rdc->cloud")
+            forward_and_tap(rdc_reader, cloud_writer, STATE.make_stream_ingestor(), "rdc->cloud")
         )
         cloud_to_rdc = asyncio.create_task(
             forward_and_tap(cloud_reader, rdc_writer, None, "cloud->rdc")
@@ -267,11 +267,12 @@ async def local_mode(rdc_reader, rdc_writer):
         print("[proxy] local handshake complete — ingesting telemetry", flush=True)
 
         stable_threshold = CFG.get("internet_stable_before_proxy_s", 300)
+        ingest = STATE.make_stream_ingestor()
         while True:
             data = await rdc_reader.read(8192)
             if not data:
                 break
-            STATE.ingest_buffer(data)
+            ingest(data)
             if (
                 STATE.internet_up
                 and STATE.internet_stable_since

@@ -36,11 +36,14 @@ STALE_THRESHOLDS_DEFAULTS = {
     "utilityVoltageV":       {"standby": 15,   "exercise": 30,   "running": 30},
     "utilityVoltageV_B":     {"standby": 15,   "exercise": 30,   "running": 30},
     # Session-header fields. The RDC only emits these at TCP connect (plus
-    # engineState transitions). -1 = sticky: once the value has been
+    # powerSource/gensetState transitions). -1 = sticky: once the value has been
     # received in this session, it never goes stale. On the next reconnect
     # it re-emits and the value just refreshes; if we never get it, the
     # field stays absent from the snapshot (No Data overlay).
+    "atsSourcesAvailable":   {"standby": -1, "exercise": -1, "running": -1},
     "engineState":           {"standby": -1, "exercise": -1, "running": -1},
+    "gensetState":           {"standby": -1, "exercise": -1, "running": -1},
+    "powerSource":           {"standby": -1, "exercise": -1, "running": -1},
     "loadShed_HVAC_A":       {"standby": -1, "exercise": -1, "running": -1},
     "loadShed_HVAC_B":       {"standby": -1, "exercise": -1, "running": -1},
     "loadShed_Load_A":       {"standby": -1, "exercise": -1, "running": -1},

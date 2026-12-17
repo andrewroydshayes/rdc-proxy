@@ -13,7 +13,7 @@ from collections import deque
 from datetime import datetime
 
 from rdc_proxy.config import CFG
-from rdc_proxy.wire import parse_tlv_records
+from rdc_proxy.wire import TlvStreamDecoder, parse_tlv_records
 
 
 class GeneratorState:
@@ -64,11 +64,12 @@ class GeneratorState:
             self.last_update = now
 
             if name == "utilityVoltageV" and value < 10 and old and old > 100:
-                self.gen_started_at = datetime.now()
-                self._events.appendleft({
-                    "ts": datetime.now().strftime("%H:%M:%S"),
-                    "msg": "Utility power lost — generator engaging",
-                })
+                if self.gen_started_at is None:
+                    self.gen_started_at = datetime.now()
+                    self._events.appendleft({
+                        "ts": datetime.now().strftime("%H:%M:%S"),
+                        "msg": "Utility power lost — generator engaging",
+                    })
 
             if name == "utilityVoltageV" and value > 100 and old is not None and old < 10:
                 if self.gen_started_at:
@@ -78,6 +79,28 @@ class GeneratorState:
                         "msg": f"Utility restored (generator ran {dur})",
                     })
                 self.gen_started_at = None
+
+            if name == "powerSource" and value == "Generator" and old == "Utility":
+                if self.gen_started_at is None:
+                    self.gen_started_at = datetime.now()
+                self._events.appendleft({
+                    "ts": datetime.now().strftime("%H:%M:%S"),
+                    "msg": "ATS transferred to generator power",
+                })
+
+            if name == "powerSource" and value == "Utility" and old == "Generator":
+                if self.gen_started_at:
+                    dur = datetime.now() - self.gen_started_at
+                    self._events.appendleft({
+                        "ts": datetime.now().strftime("%H:%M:%S"),
+                        "msg": f"ATS transferred to utility power (generator ran {dur})",
+                    })
+                    self.gen_started_at = None
+                else:
+                    self._events.appendleft({
+                        "ts": datetime.now().strftime("%H:%M:%S"),
+                        "msg": "ATS transferred to utility power",
+                    })
 
             new_engine_mode = self._display_mode()
             if new_engine_mode != prev_engine_mode and "exercise" in (prev_engine_mode, new_engine_mode):
@@ -97,6 +120,16 @@ class GeneratorState:
         for rid, name, value, units in parse_tlv_records(buf):
             self.update(name, value)
 
+    def make_stream_ingestor(self):
+        """Return a per-connection callback that reassembles fragmented TLV frames."""
+        decoder = TlvStreamDecoder()
+
+        def _ingest(chunk):
+            for _rid, name, value, _units in decoder.feed(chunk):
+                self.update(name, value)
+
+        return _ingest
+
     def update_side_channel(self, name, data):
         with self.lock:
             self._side_channels[name] = dict(data)
@@ -106,6 +139,8 @@ class GeneratorState:
             return {k: dict(v) for k, v in self._side_channels.items()}
 
     def _display_mode(self):
+        if self.values.get("powerSource") == "Generator":
+            return "running"
         rpm = self.values.get("engineSpeedRpm", 0) or 0
         util_v = self.values.get("utilityVoltageV", 0) or 0
         if rpm > 100 and util_v < 10:
